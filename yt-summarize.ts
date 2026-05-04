@@ -126,6 +126,8 @@ try {
     videoId = lines[1] ?? "";
   }
 
+  console.error("Downloading subtitles for", url, "...");
+
   // Download VTT transcription
   const ytDlp = new Deno.Command("yt-dlp", {
     args: [
@@ -162,6 +164,8 @@ try {
   }
   const transcriptionFile = `${tempDir}/${entries[0]}`;
 
+  console.error("Sending transcript to", model, "...");
+
   // Summarize with pi
   const pi = new Deno.Command("pi", {
     args: [
@@ -195,10 +199,16 @@ try {
   const answer = n ? new TextDecoder().decode(buf.subarray(0, n)).trim().toLowerCase() : "";
 
   if (answer === "y" || answer === "yes") {
-    const filename = generateFilename(videoTitle, videoId);
-    const savePath = `${summariesDir}/${filename}`;
-    await Deno.writeTextFile(savePath, summary);
-    console.error(`Saved to ${savePath}`);
+    const dirname = generateFilename(videoTitle, videoId);
+    const archiveDir = await ensureUniqueDir(summariesDir, dirname);
+    await Deno.mkdir(archiveDir, { recursive: true });
+    await Deno.writeTextFile(`${archiveDir}/summary.md`, summary);
+    try {
+      await Deno.copyFile(transcriptionFile, `${archiveDir}/transcript.vtt`);
+    } catch {
+      console.error("Warning: could not copy transcript file");
+    }
+    console.error(`Saved to ${archiveDir}`);
   }
 } catch (e) {
   if (keepTemp) {
@@ -217,11 +227,31 @@ try {
 function generateFilename(title: string, id: string): string {
   if (title) {
     const slug = slugify(title);
-    return `${slug}.md`;
+    return slug;
   }
   const now = new Date().toISOString().replace(/[:.]/g, "-");
   const suffix = id ? `-${id}` : "";
-  return `${now}${suffix}.md`;
+  return `${now}${suffix}`;
+}
+
+async function ensureUniqueDir(base: string, name: string): Promise<string> {
+  let candidate = `${base}/${name}`;
+  try {
+    await Deno.stat(candidate);
+    let counter = 1;
+    while (true) {
+      candidate = `${base}/${name}-${counter}`;
+      try {
+        await Deno.stat(candidate);
+        counter++;
+      } catch {
+        break;
+      }
+    }
+  } catch {
+    // directory does not exist, candidate is fine
+  }
+  return candidate;
 }
 
 function slugify(s: string): string {
