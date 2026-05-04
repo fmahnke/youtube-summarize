@@ -23,28 +23,44 @@ export PATH="/home/agent/.deno/bin:$PATH"
 ## Usage
 
 ```bash
-yt-summarize <youtube-url>
+yt-summarize [options] <youtube-url>
 ```
 
-During development you can also run directly:
+### Options
+
+| Flag | Description |
+|------|-------------|
+| `-h, --help` | Show help message and exit |
+| `--model <name>` | LLM model to use (default: `opencode-go/kimi-k2.5`) |
+| `--prompt <name>` | Prompt file from the prompts directory (default: `default`) |
+| `--keep-temp` | Keep downloaded temp files on failure |
+
+### Examples
 
 ```bash
-deno task run <youtube-url>
+# Basic usage
+yt-summarize "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+# Use a different model
+yt-summarize --model "gpt-4o" "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+# Use a custom prompt
+yt-summarize --prompt "bullet-points" "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 ```
 
 ## What it does
 
 1. Downloads the English VTT subtitle track for the given YouTube URL.
-2. Feeds the transcript to `pi` with a summarization prompt.
-3. Prints the resulting markdown summary to stdout.
+2. Loads the requested prompt from `$XDG_DATA_HOME/yt-summarize/prompts/` (or creates a default one on first run).
+3. Feeds the transcript and prompt to `pi`.
+4. Prints the resulting markdown summary to stdout.
+5. Interactively offers to save the summary to `$XDG_DATA_HOME/yt-summarize/summaries/`.
 
-## Example
+## Directories
 
-```bash
-deno task run "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-```
+| Directory | Path |
+|-----------|------|
+| Prompts | `$XDG_DATA_HOME/yt-summarize/prompts` (falls back to `~/.local/share/yt-summarize/prompts`) |
+| Summaries | `$XDG_DATA_HOME/yt-summarize/summaries` (falls back to `~/.local/share/yt-summarize/summaries`) |
 
-## Notes
-
-- The default model is `opencode-go/kimi-k2.5`.
-- Prompt and model customization are planned; see [`backlog/plans/`](backlog/plans/).
+Use `{url}` inside a prompt file as a placeholder for the video URL.

@@ -1,20 +1,131 @@
 #!/usr/bin/env -S deno run --allow-all
 
-const URL_ARG = Deno.args[0];
-if (!URL_ARG) {
-  console.error("Usage: yt-summarize <youtube-url>");
+const HELP_TEXT = `Usage: yt-summarize [options] <youtube-url>
+
+Options:
+  -h, --help         Show this help message and exit
+  --model <name>     LLM model to use (default: opencode-go/kimi-k2.5)
+  --prompt <name>    Prompt file from the prompts directory (default: default)
+  --keep-temp        Keep downloaded temp files on failure
+
+Directories:
+  Prompts:    \$XDG_DATA_HOME/yt-summarize/prompts
+  Summaries:  \$XDG_DATA_HOME/yt-summarize/summaries
+
+The default prompt file is created automatically on first run if it does not
+already exist. Use {url} inside a prompt file as a placeholder for the video
+URL.`;
+
+// --- CLI parsing ---
+
+let url: string | undefined;
+let model = "opencode-go/kimi-k2.5";
+let promptName: string | undefined;
+let keepTemp = false;
+
+for (let i = 0; i < Deno.args.length; i++) {
+  const arg = Deno.args[i];
+  if (arg === "-h" || arg === "--help") {
+    console.log(HELP_TEXT);
+    Deno.exit(0);
+  } else if (arg === "--model") {
+    model = Deno.args[++i];
+    if (!model) {
+      console.error("Error: --model requires a value");
+      Deno.exit(1);
+    }
+  } else if (arg === "--prompt") {
+    promptName = Deno.args[++i];
+    if (!promptName) {
+      console.error("Error: --prompt requires a value");
+      Deno.exit(1);
+    }
+  } else if (arg === "--keep-temp") {
+    keepTemp = true;
+  } else if (!arg.startsWith("-")) {
+    url = arg;
+  } else {
+    console.error(`Unknown option: ${arg}`);
+    console.error("Run with --help for usage information.");
+    Deno.exit(1);
+  }
+}
+
+if (!url) {
+  console.error("Error: missing <youtube-url>");
+  console.error("Run with --help for usage information.");
   Deno.exit(1);
 }
 
-const MODEL = "opencode-go/kimi-k2.5";
+// --- XDG directories ---
+
+const home = Deno.env.get("HOME") ?? "";
+const xdgDataHome = Deno.env.get("XDG_DATA_HOME") ?? `${home}/.local/share`;
+const baseDir = `${xdgDataHome}/yt-summarize`;
+const summariesDir = `${baseDir}/summaries`;
+const promptsDir = `${baseDir}/prompts`;
+
+await Deno.mkdir(summariesDir, { recursive: true });
+await Deno.mkdir(promptsDir, { recursive: true });
+
+// --- Default prompt seeding ---
+
+const defaultPromptPath = `${promptsDir}/default.md`;
+const DEFAULT_PROMPT =
+  "Summarize the contents of the video from URL {url} based on the provided VTT transcription file. Provide the summary in markdown format. Don't offer any follow up actions in your response.";
+
+let createdDefaultPrompt = false;
+try {
+  await Deno.stat(defaultPromptPath);
+} catch {
+  await Deno.writeTextFile(defaultPromptPath, DEFAULT_PROMPT);
+  createdDefaultPrompt = true;
+}
+
+if (createdDefaultPrompt) {
+  console.error(`Created default prompt at ${defaultPromptPath}`);
+}
+
+// --- Prompt loading ---
+
+const promptFile = promptName
+  ? `${promptsDir}/${promptName}.md`
+  : defaultPromptPath;
+
+let promptText: string;
+try {
+  promptText = await Deno.readTextFile(promptFile);
+} catch {
+  console.error(`Error: prompt file not found: ${promptFile}`);
+  Deno.exit(1);
+}
+
+promptText = promptText.replaceAll("{url}", url);
+
+// --- yt-dlp: metadata + transcript ---
 
 const tempDir = await Deno.makeTempDir();
-
 const transcriptionTemplate = `${tempDir}/transcript`;
-const transcriptionFile = `${tempDir}/transcript.en.vtt`;
-const summaryFile = `${tempDir}/summary.md`;
+
+let videoTitle = "";
+let videoId = "";
+
+let removeTemp = true;
 
 try {
+  // Fetch title and id
+  const infoCmd = new Deno.Command("yt-dlp", {
+    args: ["--print", "title", "--print", "id", url],
+    stdout: "piped",
+    stderr: "piped",
+  });
+  const infoOutput = await infoCmd.output();
+  if (infoOutput.success) {
+    const lines = new TextDecoder().decode(infoOutput.stdout).trim().split("\n");
+    videoTitle = lines[0] ?? "";
+    videoId = lines[1] ?? "";
+  }
+
   // Download VTT transcription
   const ytDlp = new Deno.Command("yt-dlp", {
     args: [
@@ -27,7 +138,7 @@ try {
       "vtt/best",
       "-o",
       transcriptionTemplate,
-      URL_ARG,
+      url,
     ],
     stdout: "piped",
     stderr: "piped",
@@ -39,14 +150,26 @@ try {
     throw new Error(`yt-dlp failed: ${err}`);
   }
 
+  // Discover the actual .vtt file (language suffix may vary, e.g. en-us)
+  const entries = [];
+  for await (const entry of Deno.readDir(tempDir)) {
+    if (entry.isFile && entry.name.endsWith(".vtt")) {
+      entries.push(entry.name);
+    }
+  }
+  if (entries.length === 0) {
+    throw new Error("No VTT subtitle file found after yt-dlp download");
+  }
+  const transcriptionFile = `${tempDir}/${entries[0]}`;
+
   // Summarize with pi
   const pi = new Deno.Command("pi", {
     args: [
       `@${transcriptionFile}`,
       "--print",
-      `Summarize the contents of the video from URL ${URL_ARG} based on the provided vtt transcription file. Provide the summary in markdown format. Don't offer any follow up actions in your response.`,
+      promptText,
       "--model",
-      MODEL,
+      model,
       "--thinking",
       "off",
     ],
@@ -61,13 +184,51 @@ try {
   }
 
   const summary = new TextDecoder().decode(piOutput.stdout);
-  await Deno.writeTextFile(summaryFile, summary);
-
   console.log(summary);
 
-  console.error("temp:", tempDir);
-  console.error("transcription:", transcriptionFile);
-  console.error("summary:", summaryFile);
+  // --- Save workflow ---
+  const savePrompt = `Save summary to ${summariesDir}? [y/N] `;
+  await Deno.stdout.write(new TextEncoder().encode(savePrompt));
+
+  const buf = new Uint8Array(16);
+  const n = await Deno.stdin.read(buf);
+  const answer = n ? new TextDecoder().decode(buf.subarray(0, n)).trim().toLowerCase() : "";
+
+  if (answer === "y" || answer === "yes") {
+    const filename = generateFilename(videoTitle, videoId);
+    const savePath = `${summariesDir}/${filename}`;
+    await Deno.writeTextFile(savePath, summary);
+    console.error(`Saved to ${savePath}`);
+  }
+} catch (e) {
+  if (keepTemp) {
+    console.error(`\nTemp files kept at: ${tempDir}`);
+    removeTemp = false;
+  }
+  throw e;
 } finally {
-  await Deno.remove(tempDir, { recursive: true });
+  if (removeTemp) {
+    await Deno.remove(tempDir, { recursive: true });
+  }
+}
+
+// --- Helpers ---
+
+function generateFilename(title: string, id: string): string {
+  if (title) {
+    const slug = slugify(title);
+    return `${slug}.md`;
+  }
+  const now = new Date().toISOString().replace(/[:.]/g, "-");
+  const suffix = id ? `-${id}` : "";
+  return `${now}${suffix}.md`;
+}
+
+function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .substring(0, 80);
 }
