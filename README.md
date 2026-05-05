@@ -23,7 +23,7 @@ export PATH="/home/agent/.deno/bin:$PATH"
 ## Usage
 
 ```bash
-yt-summarize [options] <youtube-url>
+yt-summarize [options] <youtube-url> [<youtube-url> ...]
 ```
 
 ### Options
@@ -31,6 +31,7 @@ yt-summarize [options] <youtube-url>
 | Flag | Description |
 |------|-------------|
 | `-h, --help` | Show help message and exit |
+| `-y, --yes` | Save summaries without prompting |
 | `--model <name>` | LLM model to use (default: `opencode-go/kimi-k2.5`) |
 | `--prompt <name>` | Prompt file from the prompts directory (default: `default`) |
 | `--keep-temp` | Keep downloaded temp files on failure |
@@ -41,6 +42,11 @@ yt-summarize [options] <youtube-url>
 # Basic usage
 yt-summarize "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
+# Batch multiple videos with auto-save
+yt-summarize --yes \
+  "https://www.youtube.com/watch?v=dQw4w9WgXcQ" \
+  "https://www.youtube.com/watch?v=another-id"
+
 # Use a different model
 yt-summarize --model "gpt-4o" "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
@@ -50,11 +56,18 @@ yt-summarize --prompt "bullet-points" "https://www.youtube.com/watch?v=dQw4w9WgX
 
 ## What it does
 
-1. Downloads the English VTT subtitle track for the given YouTube URL.
+1. Downloads the English VTT subtitle track for each given YouTube URL.
 2. Loads the requested prompt from `$XDG_DATA_HOME/yt-summarize/prompts/` (or creates a default one on first run).
-3. Feeds the transcript and prompt to `pi`.
+3. Feeds each transcript and prompt to `pi`.
 4. Prints the resulting markdown summary to stdout.
-5. Interactively offers to save the summary to `$XDG_DATA_HOME/yt-summarize/summaries/`.
+5. Interactively offers to save the summary (or saves automatically with `--yes`).
+
+When saved, each summary is stored in its own subdirectory under `$XDG_DATA_HOME/yt-summarize/summaries/`:
+
+- `summary.md` — the LLM-generated summary with the original video URL prepended.
+- `transcript.vtt` — the downloaded subtitle file.
+
+An `index.md` is maintained in the summaries directory, linking to every saved summary by video title.
 
 ## Directories
 
