@@ -1,0 +1,10 @@
+.git
+.jj
+backlog
+.env
+.env.*
+!.env.example
+.pi
+**/.pi
+**/auth.json
+yt-summarize-data

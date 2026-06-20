@@ -20,6 +20,95 @@ Then ensure `~/.deno/bin` is on your `PATH`:
 export PATH="/home/agent/.deno/bin:$PATH"
 ```
 
+## Docker
+
+Build the container image:
+
+```bash
+docker build -t yt-summarize .
+```
+
+Run the CLI help without installing Deno, `yt-dlp`, or `pi` on the host:
+
+```bash
+docker run --rm yt-summarize --help
+```
+
+Persist prompts, summaries, and tool caches by mounting a Docker volume at
+`/data`. The image sets `HOME=/data`, `XDG_DATA_HOME=/data`, and
+`XDG_CACHE_HOME=/data/.cache`, so Pi config/session files, application data,
+and tool caches are all kept under `/data` inside the container.
+
+```bash
+docker volume create yt-summarize-data
+```
+
+A bind mount such as `-v ./yt-summarize-data:/data` can also work, but the
+container runs as the `deno` user and must be able to write to the host
+directory. If you use a bind mount, either make the directory writable by that
+user or run the container with your host UID/GID:
+
+```bash
+mkdir -p yt-summarize-data
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  --env-file .env \
+  -v "$(pwd)/yt-summarize-data:/data" \
+  yt-summarize --yes "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+```
+
+Pass the API key for the selected Pi provider at runtime. For the default
+`opencode-go/kimi-k2.5` model, provide `OPENCODE_API_KEY`:
+
+```bash
+export OPENCODE_API_KEY="..."
+docker run --rm \
+  -e OPENCODE_API_KEY \
+  -v yt-summarize-data:/data \
+  yt-summarize --yes "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+```
+
+You can also use an uncommitted env file. For example, create `.env` with
+one API key for the provider/model you want to use:
+
+```dotenv
+OPENCODE_API_KEY=...
+```
+
+Then pass it to Docker:
+
+```bash
+docker run --rm \
+  --env-file .env \
+  -v yt-summarize-data:/data \
+  yt-summarize --yes "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+```
+
+For users who already authenticate Pi with its auth file, mount that file
+read-only instead of copying credentials into the image:
+
+```bash
+docker run --rm \
+  -v "$HOME/.pi/agent/auth.json:/data/.pi/agent/auth.json:ro" \
+  -v yt-summarize-data:/data \
+  yt-summarize --yes "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+```
+
+Pass the same options and URLs you would pass to the installed CLI. For
+example, to summarize multiple videos with a different model:
+
+```bash
+docker run --rm \
+  -e OPENAI_API_KEY \
+  -v yt-summarize-data:/data \
+  yt-summarize --yes --model "gpt-4o" \
+  "https://www.youtube.com/watch?v=dQw4w9WgXcQ" \
+  "https://www.youtube.com/watch?v=another-id"
+```
+
+Do not bake API keys, `.env` files, Pi auth files, or other credentials into
+custom images.
+
 ## Usage
 
 ```bash
